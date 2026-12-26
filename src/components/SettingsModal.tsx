@@ -16,7 +16,10 @@ import {
   X,
 } from 'lucide-react';
 import gasCodeRaw from '../../gas/Code.gs?raw';
-import { buildMobileSetupLink } from '../services/gasCalendar';
+import {
+  buildMobileSetupLink,
+  parseMobileSetupHash,
+} from '../services/gasCalendar';
 import type { AppSettings, SyncMode } from '../types';
 
 interface SettingsModalProps {
@@ -59,6 +62,8 @@ export function SettingsModal({
   const [copiedMobileLink, setCopiedMobileLink] = useState(false);
   const [copiedOrigin, setCopiedOrigin] = useState(false);
   const [showGuide, setShowGuide] = useState(!settings.gasUrl);
+  const [setupLinkInput, setSetupLinkInput] = useState('');
+  const [setupLinkError, setSetupLinkError] = useState<string | null>(null);
 
   const currentOrigin =
     typeof window !== 'undefined' ? window.location.origin : 'https://<user>.github.io';
@@ -75,6 +80,27 @@ export function SettingsModal({
     navigator.clipboard?.writeText(link);
     setCopiedMobileLink(true);
     setTimeout(() => setCopiedMobileLink(false), 2500);
+  };
+
+  const handleImportMobileLink = () => {
+    setSetupLinkError(null);
+    const parsed = parseMobileSetupHash(setupLinkInput);
+    if (!parsed) {
+      setSetupLinkError(
+        'リンク形式が正しくありません。PC側で「スマホ連携用リンクをコピー」した文字列をそのまま貼り付けてください。',
+      );
+      return;
+    }
+    const next: AppSettings = {
+      ...form,
+      syncMode: 'gas',
+      gasUrl: parsed.gasUrl,
+      gasToken: parsed.gasToken,
+    };
+    setForm(next);
+    setSetupLinkInput('');
+    onUpdateSettings(next);
+    onConnectGas(parsed.gasUrl, parsed.gasToken);
   };
 
   const handleCopyOrigin = () => {
@@ -151,6 +177,39 @@ export function SettingsModal({
             </div>
 
             <div className="space-y-2.5">
+              {/* PWA / Mobile one-paste import box */}
+              <div className="rounded-xl bg-white border border-emerald-200/80 p-3 space-y-2">
+                <p className="text-[11px] font-bold text-emerald-900 flex items-center gap-1.5">
+                  <Smartphone className="w-3.5 h-3.5 text-emerald-600" />
+                  PWA（ホーム画面アプリ）向け：連携リンクを貼り付けて一発設定
+                </p>
+                <div className="flex gap-1.5">
+                  <input
+                    type="text"
+                    value={setupLinkInput}
+                    onChange={(e) => {
+                      setSetupLinkInput(e.target.value);
+                      setSetupLinkError(null);
+                    }}
+                    placeholder="PCでコピーしたスマホ連携用リンクをここに貼り付け"
+                    className="flex-1 min-w-0 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                  />
+                  <button
+                    type="button"
+                    disabled={!setupLinkInput.trim() || isSyncing}
+                    onClick={handleImportMobileLink}
+                    className="shrink-0 px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700 disabled:opacity-40 cursor-pointer"
+                  >
+                    読込＆同期
+                  </button>
+                </div>
+                {setupLinkError && (
+                  <p className="text-[11px] text-rose-600 font-medium">
+                    {setupLinkError}
+                  </p>
+                )}
+              </div>
+
               <div>
                 <label className="block text-xs font-semibold text-slate-600 mb-1">
                   GAS ウェブアプリ URL

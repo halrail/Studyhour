@@ -204,9 +204,18 @@ export function buildMobileSetupLink(gasUrl: string, gasToken: string): string {
 export function parseMobileSetupHash(
   hash: string,
 ): { gasUrl: string; gasToken: string } | null {
-  if (!hash || !hash.startsWith('#gas=')) return null;
+  if (!hash) return null;
+  const trimmed = hash.trim();
+  const idx = trimmed.indexOf('#gas=');
+  const encoded =
+    idx !== -1
+      ? trimmed.slice(idx + '#gas='.length).trim()
+      : trimmed.startsWith('gas=')
+        ? trimmed.slice('gas='.length).trim()
+        : trimmed;
+
+  if (!encoded) return null;
   try {
-    const encoded = hash.slice('#gas='.length);
     const json = decodeURIComponent(escape(atob(encoded)));
     const parsed = JSON.parse(json) as { u?: string; t?: string };
     if (parsed.u && parsed.u.startsWith('https://script.google.com/')) {
