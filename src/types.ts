@@ -54,7 +54,12 @@ export interface StudyLog {
   mode: TimerMode | 'manual';
 }
 
+export type SyncMode = 'gas' | 'google_oauth';
+
 export interface AppSettings {
+  syncMode: SyncMode;
+  gasUrl: string;
+  gasToken: string;
   googleClientId: string;
   calendarId: string;
   periodStart: string; // YYYY-MM-DD

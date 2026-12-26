@@ -12,6 +12,14 @@ import {
 } from 'lucide-react';
 import { INITIAL_ASSIGNMENTS, INITIAL_SLOTS } from './data/initialWinterData';
 import {
+  createSlotViaGas,
+  deleteSlotViaGas,
+  parseMobileSetupHash,
+  saveMetadataViaGas,
+  syncFromGas,
+  updateSlotViaGas,
+} from './services/gasCalendar';
+import {
   type AuthSession,
   createSlotInGoogleCalendar,
   deleteSlotInGoogleCalendar,
@@ -87,6 +95,7 @@ export default function App() {
   const [metadataEventId, setMetadataEventId] = useState<string | null>(() =>
     loadMetadataEventId(),
   );
+  const [gasCalendarName, setGasCalendarName] = useState<string>('');
   const [isSyncing, setIsSyncing] = useState(false);
   const [lastSyncAt, setLastSyncAt] = useState<string | null>(null);
   const [toast, setToast] = useState<{
@@ -101,7 +110,6 @@ export default function App() {
     defaultDateKey: string;
   } | null>(null);
 
-  // Live timer badge tick for header when running outside timer tab
   const [badgeNow, setBadgeNow] = useState(() => Date.now());
   useEffect(() => {
     if (!timer.isRunning) return;
@@ -118,7 +126,7 @@ export default function App() {
 
   useEffect(() => {
     if (!toast) return;
-    const id = window.setTimeout(() => setToast(null), 4000);
+    const id = window.setTimeout(() => setToast(null), 4500);
     return () => window.clearTimeout(id);
   }, [toast]);
 
@@ -131,49 +139,135 @@ export default function App() {
   useEffect(() => saveAuthSession(auth), [auth]);
   useEffect(() => saveMetadataEventId(metadataEventId), [metadataEventId]);
 
-  const isSignedIn = Boolean(auth && Date.now() < auth.expiresAt);
+  const isGasActive =
+    settings.syncMode === 'gas' && Boolean(settings.gasUrl.trim());
+  const isOAuthActive =
+    settings.syncMode === 'google_oauth' &&
+    Boolean(auth && Date.now() < auth.expiresAt);
+  const isConnected = isGasActive || isOAuthActive;
+
+  const assignmentsRef = useRef(assignments);
+  const logsRef = useRef(logs);
+  assignmentsRef.current = assignments;
+  logsRef.current = logs;
+
+  const stampSyncTime = useCallback(() => {
+    setLastSyncAt(
+      new Date().toLocaleTimeString('ja-JP', {
+        hour: '2-digit',
+        minute: '2-digit',
+      }),
+    );
+  }, []);
 
   // Debounced cloud metadata sync for assignments & logs
   const metaSyncTimeoutRef = useRef<number | null>(null);
   const scheduleCloudMetadataPush = useCallback(
     (nextAssignments: Assignment[], nextLogs: StudyLog[]) => {
-      if (!auth || Date.now() >= auth.expiresAt) return;
+      if (!isGasActive && !isOAuthActive) return;
       if (metaSyncTimeoutRef.current) {
         window.clearTimeout(metaSyncTimeoutRef.current);
       }
       metaSyncTimeoutRef.current = window.setTimeout(async () => {
         try {
-          const newId = await saveCloudMetadataToCalendar({
-            accessToken: auth.accessToken,
-            calendarId: settings.calendarId,
-            periodStart: settings.periodStart,
-            metadataEventId,
-            payload: {
-              version: 1,
-              updatedAt: new Date().toISOString(),
+          if (isGasActive) {
+            await saveMetadataViaGas({
+              gasUrl: settings.gasUrl,
+              gasToken: settings.gasToken,
               assignments: nextAssignments,
               logs: nextLogs,
-            },
-          });
-          setMetadataEventId(newId);
-          setLastSyncAt(
-            new Date().toLocaleTimeString('ja-JP', {
-              hour: '2-digit',
-              minute: '2-digit',
-            }),
-          );
+            });
+            stampSyncTime();
+          } else if (isOAuthActive && auth) {
+            const newId = await saveCloudMetadataToCalendar({
+              accessToken: auth.accessToken,
+              calendarId: settings.calendarId,
+              periodStart: settings.periodStart,
+              metadataEventId,
+              payload: {
+                version: 1,
+                updatedAt: new Date().toISOString(),
+                assignments: nextAssignments,
+                logs: nextLogs,
+              },
+            });
+            setMetadataEventId(newId);
+            stampSyncTime();
+          }
         } catch (err) {
           showToast(
             `進捗データのクラウド保存に失敗しました: ${(err as Error).message}`,
             'error',
           );
         }
-      }, 600);
+      }, 500);
     },
-    [auth, settings.calendarId, settings.periodStart, metadataEventId, showToast],
+    [
+      isGasActive,
+      isOAuthActive,
+      settings.gasUrl,
+      settings.gasToken,
+      settings.calendarId,
+      settings.periodStart,
+      auth,
+      metadataEventId,
+      stampSyncTime,
+      showToast,
+    ],
   );
 
-  const runCalendarSync = useCallback(
+  // Sync via GAS
+  const runGasSync = useCallback(
+    async (
+      targetSettings: AppSettings,
+      options: { silent?: boolean } = {},
+    ) => {
+      if (!targetSettings.gasUrl.trim()) return;
+      setIsSyncing(true);
+      try {
+        const result = await syncFromGas({
+          gasUrl: targetSettings.gasUrl,
+          gasToken: targetSettings.gasToken,
+          periodStart: targetSettings.periodStart,
+          periodEnd: targetSettings.periodEnd,
+          fallbackAssignments: assignmentsRef.current,
+        });
+
+        setGasCalendarName(result.calendarName);
+        setSlots(result.slots);
+        if (result.assignments && result.assignments.length > 0) {
+          setAssignments(result.assignments);
+        } else {
+          // Initialize cloud assignments on first GAS sync
+          saveMetadataViaGas({
+            gasUrl: targetSettings.gasUrl,
+            gasToken: targetSettings.gasToken,
+            assignments: assignmentsRef.current,
+            logs: logsRef.current,
+          }).catch(() => {});
+        }
+        if (result.logs) {
+          setLogs(result.logs);
+        }
+
+        stampSyncTime();
+        if (!options.silent) {
+          showToast(
+            `Googleカレンダーと同期しました（${result.slots.length}件の勉強枠）`,
+            'success',
+          );
+        }
+      } catch (err) {
+        showToast(`GAS同期エラー: ${(err as Error).message}`, 'error');
+      } finally {
+        setIsSyncing(false);
+      }
+    },
+    [stampSyncTime, showToast],
+  );
+
+  // Sync via Google OAuth
+  const runOAuthSync = useCallback(
     async (session: AuthSession, currentSettings: AppSettings) => {
       setIsSyncing(true);
       try {
@@ -182,7 +276,7 @@ export default function App() {
           calendarId: currentSettings.calendarId,
           periodStart: currentSettings.periodStart,
           periodEnd: currentSettings.periodEnd,
-          fallbackAssignments: assignments,
+          fallbackAssignments: assignmentsRef.current,
         });
 
         setSlots(result.slots);
@@ -193,7 +287,6 @@ export default function App() {
         if (result.metadataEventId) {
           setMetadataEventId(result.metadataEventId);
         } else {
-          // Create metadata event on first sync so PC & mobile stay synchronized
           const createdMetaId = await saveCloudMetadataToCalendar({
             accessToken: session.accessToken,
             calendarId: currentSettings.calendarId,
@@ -202,18 +295,14 @@ export default function App() {
             payload: {
               version: 1,
               updatedAt: new Date().toISOString(),
-              assignments,
-              logs,
+              assignments: assignmentsRef.current,
+              logs: logsRef.current,
             },
           });
           setMetadataEventId(createdMetaId);
         }
 
-        const timeLabel = new Date().toLocaleTimeString('ja-JP', {
-          hour: '2-digit',
-          minute: '2-digit',
-        });
-        setLastSyncAt(timeLabel);
+        stampSyncTime();
         showToast(
           `Googleカレンダーと同期しました（${result.slots.length}件の勉強枠）`,
           'success',
@@ -233,10 +322,74 @@ export default function App() {
         setIsSyncing(false);
       }
     },
-    [assignments, logs, showToast],
+    [stampSyncTime, showToast],
   );
 
-  const handleSignIn = async (clientId: string) => {
+  // Startup: check mobile setup hash (#gas=...) and auto-sync if GAS is configured
+  const didBootRef = useRef(false);
+  useEffect(() => {
+    if (didBootRef.current) return;
+    didBootRef.current = true;
+
+    const hashSetup = parseMobileSetupHash(window.location.hash);
+    if (hashSetup) {
+      // Remove token hash from URL immediately for safety
+      window.history.replaceState(
+        null,
+        '',
+        `${window.location.pathname}${window.location.search}`,
+      );
+      const nextSettings: AppSettings = {
+        ...settings,
+        syncMode: 'gas',
+        gasUrl: hashSetup.gasUrl,
+        gasToken: hashSetup.gasToken,
+      };
+      setSettings(nextSettings);
+      showToast('スマホ連携リンクからGAS設定を読み込みました！同期中...', 'info');
+      runGasSync(nextSettings);
+      return;
+    }
+
+    if (settings.syncMode === 'gas' && settings.gasUrl.trim()) {
+      runGasSync(settings, { silent: true });
+    }
+  }, [settings, runGasSync, showToast]);
+
+  // Auto re-sync when returning to tab (great for switching between PC & phone)
+  const lastVisibilitySyncRef = useRef(Date.now());
+  useEffect(() => {
+    const onVisChange = () => {
+      if (document.visibilityState !== 'visible') return;
+      if (Date.now() - lastVisibilitySyncRef.current < 45_000) return;
+      if (settings.syncMode === 'gas' && settings.gasUrl.trim()) {
+        lastVisibilitySyncRef.current = Date.now();
+        runGasSync(settings, { silent: true });
+      }
+    };
+    document.addEventListener('visibilitychange', onVisChange);
+    return () => document.removeEventListener('visibilitychange', onVisChange);
+  }, [settings, runGasSync]);
+
+  const handleConnectGas = (gasUrl: string, gasToken: string) => {
+    const next: AppSettings = {
+      ...settings,
+      syncMode: 'gas',
+      gasUrl,
+      gasToken,
+    };
+    setSettings(next);
+    runGasSync(next);
+  };
+
+  const handleDisconnectGas = () => {
+    setSettings((prev) => ({ ...prev, gasUrl: '', gasToken: '' }));
+    setGasCalendarName('');
+    setLastSyncAt(null);
+    showToast('GAS連携を解除しました（ローカルデータは保持されます）', 'info');
+  };
+
+  const handleSignInOAuth = async (clientId: string) => {
     setIsSyncing(true);
     try {
       const session = await requestGoogleAccessToken(clientId, 'consent');
@@ -250,14 +403,20 @@ export default function App() {
         // non-fatal
       }
       setAuth(session);
-      await runCalendarSync(session, { ...settings, googleClientId: clientId });
+      const nextSettings: AppSettings = {
+        ...settings,
+        syncMode: 'google_oauth',
+        googleClientId: clientId,
+      };
+      setSettings(nextSettings);
+      await runOAuthSync(session, nextSettings);
     } catch (err) {
       showToast((err as Error).message, 'error');
       setIsSyncing(false);
     }
   };
 
-  const handleSignOut = () => {
+  const handleSignOutOAuth = () => {
     if (auth?.accessToken) {
       revokeGoogleToken(auth.accessToken);
     }
@@ -266,18 +425,47 @@ export default function App() {
   };
 
   const handleSyncNow = () => {
-    if (!auth || Date.now() >= auth.expiresAt) {
-      if (settings.googleClientId) {
-        handleSignIn(settings.googleClientId);
+    if (settings.syncMode === 'gas') {
+      if (settings.gasUrl.trim()) {
+        runGasSync(settings);
       } else {
         setShowSettings(true);
       }
       return;
     }
-    runCalendarSync(auth, settings);
+
+    if (!auth || Date.now() >= auth.expiresAt) {
+      if (settings.googleClientId) {
+        handleSignInOAuth(settings.googleClientId);
+      } else {
+        setShowSettings(true);
+      }
+      return;
+    }
+    runOAuthSync(auth, settings);
   };
 
-  // Slot operations (with Google Calendar sync when signed in)
+  const pushSlotUpdate = async (updatedSlot: StudySlot) => {
+    if (isGasActive) {
+      await updateSlotViaGas({
+        gasUrl: settings.gasUrl,
+        gasToken: settings.gasToken,
+        slot: updatedSlot,
+        syncTitleEmoji: settings.syncTitleEmoji,
+      });
+      stampSyncTime();
+    } else if (isOAuthActive && auth) {
+      await patchSlotToGoogleCalendar({
+        accessToken: auth.accessToken,
+        calendarId: settings.calendarId,
+        slot: updatedSlot,
+        syncTitleEmoji: settings.syncTitleEmoji,
+      });
+      stampSyncTime();
+    }
+  };
+
+  // Slot operations
   const handleChangeSlotStatus = async (slot: StudySlot, nextStatus: SlotStatus) => {
     const updatedSlot: StudySlot = {
       ...slot,
@@ -290,7 +478,6 @@ export default function App() {
     };
     setSlots((prev) => prev.map((s) => (s.id === slot.id ? updatedSlot : s)));
 
-    // Auto-update linked assignments from not_started to in_progress
     if (nextStatus === 'completed' && slot.linkedAssignmentIds.length > 0) {
       const nextAssignments = assignments.map((a) =>
         slot.linkedAssignmentIds.includes(a.id) && a.status === 'not_started'
@@ -301,20 +488,9 @@ export default function App() {
       scheduleCloudMetadataPush(nextAssignments, logs);
     }
 
-    if (isSignedIn && auth) {
+    if (isConnected) {
       try {
-        await patchSlotToGoogleCalendar({
-          accessToken: auth.accessToken,
-          calendarId: settings.calendarId,
-          slot: updatedSlot,
-          syncTitleEmoji: settings.syncTitleEmoji,
-        });
-        setLastSyncAt(
-          new Date().toLocaleTimeString('ja-JP', {
-            hour: '2-digit',
-            minute: '2-digit',
-          }),
-        );
+        await pushSlotUpdate(updatedSlot);
       } catch (err) {
         showToast(
           `カレンダー更新に失敗しました: ${(err as Error).message}`,
@@ -329,7 +505,26 @@ export default function App() {
 
     if (isNew) {
       setSlots((prev) => [...prev, slot]);
-      if (isSignedIn && auth) {
+      if (isGasActive) {
+        try {
+          const newId = await createSlotViaGas({
+            gasUrl: settings.gasUrl,
+            gasToken: settings.gasToken,
+            slot,
+            syncTitleEmoji: settings.syncTitleEmoji,
+          });
+          setSlots((prev) =>
+            prev.map((s) => (s.id === slot.id ? { ...s, id: newId } : s)),
+          );
+          stampSyncTime();
+          showToast('Googleカレンダーに予定を作成しました', 'success');
+        } catch (err) {
+          showToast(
+            `Googleカレンダーへの作成に失敗しました: ${(err as Error).message}`,
+            'error',
+          );
+        }
+      } else if (isOAuthActive && auth) {
         try {
           const created = await createSlotInGoogleCalendar({
             accessToken: auth.accessToken,
@@ -344,6 +539,7 @@ export default function App() {
                 : s,
             ),
           );
+          stampSyncTime();
           showToast('Googleカレンダーに予定を作成しました', 'success');
         } catch (err) {
           showToast(
@@ -356,14 +552,9 @@ export default function App() {
       }
     } else {
       setSlots((prev) => prev.map((s) => (s.id === slot.id ? slot : s)));
-      if (isSignedIn && auth) {
+      if (isConnected) {
         try {
-          await patchSlotToGoogleCalendar({
-            accessToken: auth.accessToken,
-            calendarId: settings.calendarId,
-            slot,
-            syncTitleEmoji: settings.syncTitleEmoji,
-          });
+          await pushSlotUpdate(slot);
           showToast('Googleカレンダーの予定を更新しました', 'success');
         } catch (err) {
           showToast(
@@ -381,13 +572,29 @@ export default function App() {
     setSlotModal(null);
     setSlots((prev) => prev.filter((s) => s.id !== slotId));
 
-    if (isSignedIn && auth && !slotId.startsWith('local-')) {
+    if (isGasActive && !slotId.startsWith('local-')) {
+      try {
+        await deleteSlotViaGas({
+          gasUrl: settings.gasUrl,
+          gasToken: settings.gasToken,
+          eventId: slotId,
+        });
+        stampSyncTime();
+        showToast('Googleカレンダーから予定を削除しました', 'info');
+      } catch (err) {
+        showToast(
+          `カレンダー削除に失敗しました: ${(err as Error).message}`,
+          'error',
+        );
+      }
+    } else if (isOAuthActive && auth && !slotId.startsWith('local-')) {
       try {
         await deleteSlotInGoogleCalendar({
           accessToken: auth.accessToken,
           calendarId: settings.calendarId,
           eventId: slotId,
         });
+        stampSyncTime();
         showToast('Googleカレンダーから予定を削除しました', 'info');
       } catch (err) {
         showToast(
@@ -481,14 +688,9 @@ export default function App() {
       };
       setSlots((prev) => prev.map((s) => (s.id === targetSlot.id ? updatedSlot : s)));
 
-      if (isSignedIn && auth) {
+      if (isConnected) {
         try {
-          await patchSlotToGoogleCalendar({
-            accessToken: auth.accessToken,
-            calendarId: settings.calendarId,
-            slot: updatedSlot,
-            syncTitleEmoji: settings.syncTitleEmoji,
-          });
+          await pushSlotUpdate(updatedSlot);
         } catch (err) {
           showToast(
             `Googleカレンダーへの実績反映に失敗: ${(err as Error).message}`,
@@ -512,13 +714,8 @@ export default function App() {
           actualMinutes: Math.max(0, slot.actualMinutes - target.minutes),
         };
         setSlots((prev) => prev.map((s) => (s.id === slot.id ? updatedSlot : s)));
-        if (isSignedIn && auth) {
-          patchSlotToGoogleCalendar({
-            accessToken: auth.accessToken,
-            calendarId: settings.calendarId,
-            slot: updatedSlot,
-            syncTitleEmoji: settings.syncTitleEmoji,
-          }).catch(() => {});
+        if (isConnected) {
+          pushSlotUpdate(updatedSlot).catch(() => {});
         }
       }
     }
@@ -546,7 +743,7 @@ export default function App() {
       slots,
       assignments,
       logs,
-      settings: { ...settings, googleClientId: '' },
+      settings: { ...settings, googleClientId: '', gasToken: '' },
     };
     const blob = new Blob([JSON.stringify(payload, null, 2)], {
       type: 'application/json',
@@ -582,7 +779,6 @@ export default function App() {
     setShowSettings(false);
   };
 
-  // Running timer display for compact pill
   const runningElapsed =
     timer.accumulatedSeconds +
     (timer.isRunning && timer.startedAtMs
@@ -592,6 +788,10 @@ export default function App() {
     timer.mode === 'stopwatch'
       ? runningElapsed
       : Math.max(0, timer.targetSeconds - runningElapsed);
+
+  const connectionLabel = isGasActive
+    ? gasCalendarName || 'GAS 連携済み'
+    : auth?.email || 'OAuth 連携済み';
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col md:flex-row">
@@ -644,24 +844,24 @@ export default function App() {
         <div className="p-3.5 border-t border-slate-100 space-y-2">
           <button
             type="button"
-            onClick={isSignedIn ? handleSyncNow : () => setShowSettings(true)}
+            onClick={isConnected ? handleSyncNow : () => setShowSettings(true)}
             className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-bold border transition-colors cursor-pointer ${
-              isSignedIn
+              isConnected
                 ? 'bg-emerald-50 border-emerald-200 text-emerald-800 hover:bg-emerald-100'
                 : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
             }`}
           >
             <span className="flex items-center gap-2 truncate">
-              {isSignedIn ? (
+              {isConnected ? (
                 <Cloud className="w-4 h-4 text-emerald-600 shrink-0" />
               ) : (
                 <CloudOff className="w-4 h-4 text-slate-400 shrink-0" />
               )}
               <span className="truncate">
-                {isSignedIn ? 'Google同期済み' : 'Google未連携'}
+                {isConnected ? 'Google同期済み' : 'Google未連携'}
               </span>
             </span>
-            {isSignedIn && (
+            {isConnected && (
               <RefreshCw
                 className={`w-3.5 h-3.5 shrink-0 ${isSyncing ? 'animate-spin' : ''}`}
               />
@@ -702,22 +902,22 @@ export default function App() {
 
             <button
               type="button"
-              onClick={isSignedIn ? handleSyncNow : () => setShowSettings(true)}
+              onClick={isConnected ? handleSyncNow : () => setShowSettings(true)}
               className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-bold border cursor-pointer ${
-                isSignedIn
+                isConnected
                   ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
                   : 'bg-slate-100 border-slate-200 text-slate-600'
               }`}
-              title={isSignedIn ? 'Googleカレンダーと再同期' : 'Google連携を設定'}
+              title={isConnected ? 'Googleカレンダーと再同期' : 'Google連携を設定'}
             >
-              {isSignedIn ? (
+              {isConnected ? (
                 <RefreshCw
                   className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`}
                 />
               ) : (
                 <CloudOff className="w-3.5 h-3.5" />
               )}
-              {isSignedIn ? '同期' : '未連携'}
+              {isConnected ? '同期' : '未連携'}
             </button>
 
             <button
@@ -872,8 +1072,8 @@ export default function App() {
       {showSettings && (
         <SettingsModal
           settings={settings}
-          isSignedIn={isSignedIn}
-          userEmail={auth?.email}
+          isConnected={isConnected}
+          connectionLabel={connectionLabel}
           isSyncing={isSyncing}
           lastSyncAt={lastSyncAt}
           onClose={() => setShowSettings(false)}
@@ -881,8 +1081,10 @@ export default function App() {
             setSettings(next);
             showToast('設定を保存しました', 'success');
           }}
-          onSignIn={handleSignIn}
-          onSignOut={handleSignOut}
+          onConnectGas={handleConnectGas}
+          onDisconnectGas={handleDisconnectGas}
+          onSignInOAuth={handleSignInOAuth}
+          onSignOutOAuth={handleSignOutOAuth}
           onSyncNow={handleSyncNow}
           onExportJson={handleExportJson}
           onImportJson={handleImportJson}

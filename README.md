@@ -1,6 +1,6 @@
 # StudyHour — 冬休み学習管理＆Googleカレンダー連携アプリ
 
-GitHub Pages だけで公開でき、**サーバー・独自ドメイン不要**で PC とスマホ間のスケジュール・進捗・課題を Google カレンダー経由で自動同期できる学習管理 Web アプリ（PWA対応）です。
+GitHub Pages だけで公開でき、**サーバー・独自ドメイン・クレジットカード不要**で PC とスマホ間のスケジュール・進捗・課題を Google カレンダー経由で自動同期できる学習管理 Web アプリ（PWA対応）です。
 
 ## 主な機能
 
@@ -19,26 +19,21 @@ npm run dev
 
 ## GitHub Pages への公開手順
 
-1. このフォルダを GitHub のリポジトリ（例：`studyhour`）に `main` ブランチで push します。
+1. このリポジトリを GitHub に `main` ブランチで push します。
 2. GitHub リポジトリの **Settings → Pages → Build and deployment → Source** で **GitHub Actions** を選択します。
 3. `.github/workflows/deploy.yml` が自動で走り、`https://<あなたのユーザー名>.github.io/<リポジトリ名>/` で公開されます。
 4. スマホのブラウザ（Safari / Chrome）で公開URLを開き、「ホーム画面に追加」するとアプリのように使えます。
 
-## PC・スマホ間の Google カレンダー自動同期の設定（無料・約5分）
+## PC・スマホ間の Google カレンダー自動同期（GAS 方式・無料・クレカ不要・約3分）
 
-バックエンドサーバーを使わず、ブラウザから直接 Google Calendar API へ安全に接続します。  
-各勉強枠の「達成/未達成・実績時間・メモ」はカレンダー予定の `extendedProperties` に、課題リスト・タイマー履歴は専用管理イベントに保存されるため、**PC とスマホで同じ Google アカウントにログインするだけで完全同期**されます。
+Google Cloud の登録やクレジットカードは一切不要です。Google Apps Script（GAS）を使うことで、Google アカウントだけでカレンダーの予定読み書き・進捗データのクラウド同期ができます。
 
-1. [Google Cloud Console](https://console.cloud.google.com/) で新しいプロジェクトを作成します。
-2. **「APIとサービス」→「ライブラリ」** から **Google Calendar API** を検索して有効化します。
-3. **「APIとサービス」→「OAuth 同意画面」** で以下を設定します：
-   - User Type：**外部**
-   - アプリ名：`StudyHour`（任意）
-   - スコープ：`https://www.googleapis.com/auth/calendar`
-   - テストユーザー：ご自身の Gmail アドレスを追加
-4. **「APIとサービス」→「認証情報」→「認証情報を作成」→「OAuth クライアント ID」**：
-   - アプリケーションの種類：**ウェブ アプリケーション**
-   - **承認済みの JavaScript 生成元** に、GitHub Pages のオリジン（例：`https://<ユーザー名>.github.io`）と、ローカル確認用なら `http://localhost:5173` を追加して作成します。
-5. 発行されたクライアントID（`xxxx.apps.googleusercontent.com`）を、
-   - アプリ内の **「設定」画面** に貼り付ける、または
-   - `src/config.ts` の `DEFAULT_GOOGLE_CLIENT_ID` に記入して push しておくと、スマホでも入力不要で「Googleでログイン」ボタンからすぐ同期できます。
+1. [Google Apps Script](https://script.google.com/) を開き、**「新しいプロジェクト」** を作成します。
+2. このリポジトリの `gas/Code.gs`（またはアプリ内の設定画面にある **「Code.gs をコピー」** ボタン）をコピーし、エディタ内の既存コードを消してすべて貼り付けます。
+3. スクリプト先頭付近の `SECRET_TOKEN = 'studyhour-2026'` を、ご自身の好きな合言葉に変更して保存（`Ctrl+S`）します。
+4. 右上の **「デプロイ」→「新しいデプロイ」** → 種類から **「ウェブアプリ」** を選び、以下を設定してデプロイします：
+   - **次のユーザーとして実行**：`自分`
+   - **アクセスできるユーザー**：`全員`
+5. 初回のみ権限確認画面が出ます。**「アクセスを承認」→ 自分のGoogleアカウント → 左下の「詳細」→「（安全ではないページ）に移動」→「許可」** をクリックします（自分で作成したスクリプトなので安全です）。
+6. 表示された **ウェブアプリ URL**（`https://script.google.com/macros/s/.../exec`）と **合言葉** を、StudyHour の **「設定」画面** に入力して **「接続テスト＆今すぐ同期」** を押せば完了です！
+7. **スマホへの設定コピー**：PC の設定画面にある **「スマホ連携用リンクをコピー」** を押して LINE やメモでスマホに送り、そのリンクを開くだけで手入力なしにスマホ側も自動設定・同期されます。

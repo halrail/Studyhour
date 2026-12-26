@@ -56,6 +56,9 @@ export function loadSettings(): AppSettings {
   return {
     ...DEFAULT_SETTINGS,
     ...saved,
+    syncMode: saved.syncMode || DEFAULT_SETTINGS.syncMode,
+    gasUrl: saved.gasUrl || DEFAULT_SETTINGS.gasUrl,
+    gasToken: saved.gasToken ?? DEFAULT_SETTINGS.gasToken,
     googleClientId: saved.googleClientId || DEFAULT_SETTINGS.googleClientId,
   };
 }

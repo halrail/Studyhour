@@ -1,13 +1,23 @@
 import type { AppSettings, SubjectKey } from './types';
 
 /**
- * GitHub Pages でスマホからもクライアントID入力なしでログインしたい場合は、
- * ここに Google Cloud Console で作成した OAuth 2.0 クライアントID を記入して push してください。
- * （アプリ内の設定画面から入力してブラウザに保存することもできます）
+ * 【GAS連携（おすすめ・クレカ不要）】
+ * アプリ内の設定画面から入力して保存できます。
+ * GitHub Pages 上で最初から設定済みにしたい場合のみ、ここに記入して push することも可能です
+ * （※パブリックリポジトリに公開する場合は、合言葉の漏洩防止のためここには書かず、アプリ内の設定画面または「スマホ連携リンク」を使うのが安全です）。
+ */
+export const DEFAULT_GAS_URL = '';
+export const DEFAULT_GAS_TOKEN = '';
+
+/**
+ * （任意）Google Cloud OAuth 方式を使う場合のクライアントID
  */
 export const DEFAULT_GOOGLE_CLIENT_ID = '';
 
 export const DEFAULT_SETTINGS: AppSettings = {
+  syncMode: 'gas',
+  gasUrl: DEFAULT_GAS_URL,
+  gasToken: DEFAULT_GAS_TOKEN,
   googleClientId: DEFAULT_GOOGLE_CLIENT_ID,
   calendarId: 'primary',
   periodStart: '2026-12-26',
