@@ -1,0 +1,17 @@
+{
+  "name": "StudyHour — 冬休み学習管理",
+  "short_name": "StudyHour",
+  "description": "Googleカレンダーと連携した冬休み勉強予定・タイマー・進捗管理アプリ",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#f8fafc",
+  "theme_color": "#1e3a5f",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
