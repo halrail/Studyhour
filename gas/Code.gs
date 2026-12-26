@@ -26,6 +26,8 @@ const PROP_KEYS = {
 };
 
 const MAX_LOGS = 150;
+const MAX_AUTH_FAILURES = 5;
+const LOCK_SECONDS = 600; // 5回連続ミスで10分間ロック（総当たり防止）
 
 function doGet(e) {
   return jsonResponse({
@@ -38,14 +40,28 @@ function doGet(e) {
 
 function doPost(e) {
   try {
+    const cache = CacheService.getScriptCache();
+    const failCount = Number(cache.get('sh_auth_fail') || 0);
+    if (failCount >= MAX_AUTH_FAILURES) {
+      return jsonResponse({
+        ok: false,
+        error: '合言葉の入力ミスが続いたため一時ロック中です（最大10分後に自動解除されます）。',
+      });
+    }
+
     const rawBody = e && e.postData && e.postData.contents ? e.postData.contents : '{}';
     const body = JSON.parse(rawBody);
 
     if (SECRET_TOKEN && body.token !== SECRET_TOKEN) {
+      cache.put('sh_auth_fail', String(failCount + 1), LOCK_SECONDS);
       return jsonResponse({
         ok: false,
         error: '合言葉（トークン）が一致しません。Code.gs の SECRET_TOKEN とアプリ設定を確認してください。',
       });
+    }
+
+    if (failCount > 0) {
+      cache.remove('sh_auth_fail');
     }
 
     const action = body.action || 'sync';

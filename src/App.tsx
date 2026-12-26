@@ -465,6 +465,61 @@ export default function App() {
     }
   };
 
+  const handleUpdateSlotActualMinutes = async (
+    slot: StudySlot,
+    actualMinutes: number,
+    markCompleted = false,
+  ) => {
+    const safeMinutes = Math.max(0, Math.round(actualMinutes));
+    const nextStatus: SlotStatus = markCompleted
+      ? 'completed'
+      : safeMinutes > 0 && slot.status === 'pending'
+        ? 'in_progress'
+        : slot.status;
+
+    const updatedSlot: StudySlot = {
+      ...slot,
+      actualMinutes: safeMinutes,
+      status: nextStatus,
+      updatedAt: new Date().toISOString(),
+    };
+    setSlots((prev) => prev.map((s) => (s.id === slot.id ? updatedSlot : s)));
+
+    if (safeMinutes > 0 && slot.linkedAssignmentIds.length > 0) {
+      const nextAssignments = assignments.map((a) =>
+        slot.linkedAssignmentIds.includes(a.id) && a.status === 'not_started'
+          ? { ...a, status: 'in_progress' as const }
+          : a,
+      );
+      setAssignments(nextAssignments);
+      scheduleCloudMetadataPush(nextAssignments, logs);
+    }
+
+    if (isConnected) {
+      try {
+        await pushSlotUpdate(updatedSlot);
+        showToast(
+          markCompleted
+            ? '勉強時間を記録し、この枠を達成にしました'
+            : 'この枠の勉強時間を保存しました',
+          'success',
+        );
+      } catch (err) {
+        showToast(
+          `カレンダー更新に失敗しました: ${(err as Error).message}`,
+          'error',
+        );
+      }
+    } else {
+      showToast(
+        markCompleted
+          ? '勉強時間を記録し、この枠を達成にしました'
+          : 'この枠の勉強時間を保存しました',
+        'success',
+      );
+    }
+  };
+
   // Slot operations
   const handleChangeSlotStatus = async (slot: StudySlot, nextStatus: SlotStatus) => {
     const updatedSlot: StudySlot = {
@@ -941,6 +996,7 @@ export default function App() {
               assignments={assignments}
               logs={logs}
               onChangeStatus={handleChangeSlotStatus}
+              onUpdateActualMinutes={handleUpdateSlotActualMinutes}
               onStartTimer={handleStartTimerForSlot}
               onEditSlot={(slot) =>
                 setSlotModal({
@@ -963,6 +1019,7 @@ export default function App() {
               slots={slots}
               assignments={assignments}
               onChangeStatus={handleChangeSlotStatus}
+              onUpdateActualMinutes={handleUpdateSlotActualMinutes}
               onStartTimer={handleStartTimerForSlot}
               onEditSlot={(slot) =>
                 setSlotModal({

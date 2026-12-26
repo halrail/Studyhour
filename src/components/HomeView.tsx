@@ -39,6 +39,11 @@ interface HomeViewProps {
   assignments: Assignment[];
   logs: StudyLog[];
   onChangeStatus: (slot: StudySlot, status: SlotStatus) => void;
+  onUpdateActualMinutes: (
+    slot: StudySlot,
+    actualMinutes: number,
+    markCompleted?: boolean,
+  ) => void;
   onStartTimer: (slot: StudySlot) => void;
   onEditSlot: (slot: StudySlot) => void;
   onCreateSlot: (dateKey: string) => void;
@@ -52,6 +57,7 @@ export function HomeView({
   assignments,
   logs,
   onChangeStatus,
+  onUpdateActualMinutes,
   onStartTimer,
   onEditSlot,
   onCreateSlot,
@@ -398,6 +404,7 @@ export function HomeView({
                 slot={slot}
                 assignments={assignments}
                 onChangeStatus={onChangeStatus}
+                onUpdateActualMinutes={onUpdateActualMinutes}
                 onStartTimer={onStartTimer}
                 onEdit={onEditSlot}
               />
