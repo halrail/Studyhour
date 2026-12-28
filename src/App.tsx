@@ -471,11 +471,17 @@ export default function App() {
     markCompleted = false,
   ) => {
     const safeMinutes = Math.max(0, Math.round(actualMinutes));
-    const nextStatus: SlotStatus = markCompleted
-      ? 'completed'
-      : safeMinutes > 0 && slot.status === 'pending'
-        ? 'in_progress'
-        : slot.status;
+    const reachedPlanned =
+      slot.plannedMinutes > 0 && safeMinutes >= slot.plannedMinutes;
+
+    let nextStatus: SlotStatus = slot.status;
+    if (markCompleted || reachedPlanned) {
+      nextStatus = 'completed';
+    } else if (safeMinutes === 0) {
+      nextStatus = slot.status === 'missed' ? 'missed' : 'pending';
+    } else if (slot.status === 'pending' || slot.status === 'missed') {
+      nextStatus = 'in_progress';
+    }
 
     const updatedSlot: StudySlot = {
       ...slot,
@@ -495,15 +501,15 @@ export default function App() {
       scheduleCloudMetadataPush(nextAssignments, logs);
     }
 
+    const successMsg =
+      nextStatus === 'completed'
+        ? '勉強時間を記録し、この枠を達成にしました'
+        : 'この枠の勉強時間を保存しました';
+
     if (isConnected) {
       try {
         await pushSlotUpdate(updatedSlot);
-        showToast(
-          markCompleted
-            ? '勉強時間を記録し、この枠を達成にしました'
-            : 'この枠の勉強時間を保存しました',
-          'success',
-        );
+        showToast(successMsg, 'success');
       } catch (err) {
         showToast(
           `カレンダー更新に失敗しました: ${(err as Error).message}`,
@@ -511,12 +517,7 @@ export default function App() {
         );
       }
     } else {
-      showToast(
-        markCompleted
-          ? '勉強時間を記録し、この枠を達成にしました'
-          : 'この枠の勉強時間を保存しました',
-        'success',
-      );
+      showToast(successMsg, 'success');
     }
   };
 
@@ -729,15 +730,21 @@ export default function App() {
     scheduleCloudMetadataPush(nextAssignments, nextLogs);
 
     if (targetSlot) {
-      const nextStatus: SlotStatus = params.markSlotCompleted
-        ? 'completed'
-        : targetSlot.status === 'pending'
-          ? 'in_progress'
-          : targetSlot.status;
+      const nextActualMinutes = targetSlot.actualMinutes + params.minutes;
+      const reachedPlanned =
+        targetSlot.plannedMinutes > 0 &&
+        nextActualMinutes >= targetSlot.plannedMinutes;
+
+      const nextStatus: SlotStatus =
+        params.markSlotCompleted || reachedPlanned
+          ? 'completed'
+          : targetSlot.status === 'pending' || targetSlot.status === 'missed'
+            ? 'in_progress'
+            : targetSlot.status;
 
       const updatedSlot: StudySlot = {
         ...targetSlot,
-        actualMinutes: targetSlot.actualMinutes + params.minutes,
+        actualMinutes: nextActualMinutes,
         status: nextStatus,
         updatedAt: now.toISOString(),
       };

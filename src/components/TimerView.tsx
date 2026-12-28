@@ -276,8 +276,14 @@ export function TimerView({
     handleReset();
   };
 
-  const handleManualAdd = () => {
+  const handleManualAdd = (markSlotCompleted = false) => {
     if (manualMinutes <= 0) return;
+    const willReachPlanned =
+      Boolean(selectedSlot) &&
+      selectedSlot!.plannedMinutes > 0 &&
+      selectedSlot!.actualMinutes + manualMinutes >= selectedSlot!.plannedMinutes;
+    const completed = markSlotCompleted || willReachPlanned;
+
     onRecordStudy({
       minutes: manualMinutes,
       slotId: selectedSlot?.id,
@@ -285,9 +291,11 @@ export function TimerView({
       subject: selectedSlot?.subject || selectedAssignment?.subject || freeSubject,
       title: selectedSlot?.summary || selectedAssignment?.title || freeTitle || '自主学習',
       mode: 'manual',
-      markSlotCompleted: false,
+      markSlotCompleted: completed,
     });
-    setJustFinishedToast(`${formatMinutesJa(manualMinutes)} を手動記録しました！`);
+    setJustFinishedToast(
+      `${formatMinutesJa(manualMinutes)} を手動記録しました${completed && selectedSlot ? '（枠を達成にしました！）' : '！'}`,
+    );
   };
 
   // Sort slots with today's upcoming first
@@ -669,13 +677,23 @@ export function TimerView({
               <span className="text-xs text-slate-500">分</span>
               <button
                 type="button"
-                onClick={handleManualAdd}
+                onClick={() => handleManualAdd(false)}
                 className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-indigo-600 text-white text-xs font-bold hover:bg-indigo-700 cursor-pointer"
               >
                 <PlusCircle className="w-4 h-4" />
                 勉強時間を追加
               </button>
             </div>
+            {selectedSlot && (
+              <button
+                type="button"
+                onClick={() => handleManualAdd(true)}
+                className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700 cursor-pointer"
+              >
+                <CheckCircle2 className="w-4 h-4" />
+                {manualMinutes}分を記録してこの枠を達成にする
+              </button>
+            )}
           </div>
 
           {/* Today's timer logs */}

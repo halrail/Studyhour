@@ -202,7 +202,21 @@ export function SlotModal({
                 min={0}
                 max={720}
                 value={actualMinutes}
-                onChange={(e) => setActualMinutes(Math.max(0, Number(e.target.value) || 0))}
+                onChange={(e) => {
+                  const val = Math.max(0, Number(e.target.value) || 0);
+                  setActualMinutes(val);
+                  const planned = diffMinutes(
+                    buildTokyoIso(dateKey, startTime),
+                    buildTokyoIso(dateKey, endTime),
+                  );
+                  if (
+                    planned > 0 &&
+                    val >= planned &&
+                    (status === 'pending' || status === 'in_progress')
+                  ) {
+                    setStatus('completed');
+                  }
+                }}
                 className="w-full rounded-xl border border-slate-200 px-2.5 py-2 text-xs tabular-nums"
               />
             </div>
